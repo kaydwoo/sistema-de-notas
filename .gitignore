@@ -1,0 +1,17 @@
+*.notas
+*.notas.*
+.notas-*.tmp
+*.class
+*.jar
+*.zip
+out/
+bin/
+build/
+target/
+.idea/
+.vscode/
+*.iml
+.classpath
+.project
+.settings/
+.DS_Store

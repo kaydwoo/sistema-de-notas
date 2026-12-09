@@ -1,35 +1,26 @@
 Sistema de notas
 ================
 
-O professor informa o tamanho da turma, digita o nome de cada aluno e lança três notas de 0 a 10. A média aparece assim que ele preenche a terceira nota.
+O programa inteiro está em [SistemaNotas.java](SistemaNotas.java). O professor escolhe a quantidade de alunos, digita cada nome e informa três notas de 0 a 10. Pode usar vírgula ou ponto, como em 7,5 e 8.25.
 
-O cálculo fica em [Aluno.java](src/notas/Aluno.java). Com as notas 7, 8 e 9, a média é (7 + 8 + 9) / 3 = 8. Se a primeira nota mudar para 10, a média passa para 9.
-
-Para corrigir uma nota, clique em **Editar** na linha do aluno, mude o valor e clique em **Atualizar**. Em caso de nomes iguais, confira o número de chamada.
+O método `calcularMedia` soma as três notas e divide por três. Se Ana tirou 7, 8 e 9, a média é 8. Para corrigir a primeira nota, escolha **Editar aluno**, informe o número de Ana na lista, troque 7 por 10 e confirme os outros dois valores. A média passa para 9.
 
 Como executar
 -------------
 
-Com o JDK 17 ou mais recente, abra o terminal na pasta do projeto e rode os dois comandos.
+Com o JDK 17 ou superior, abra o terminal na pasta do arquivo e rode o comando abaixo.
 
 ```bash
-javac -encoding UTF-8 -d out src/notas/*.java
-java -cp out notas.SistemaNotas
+java SistemaNotas.java
 ```
 
-Para usar o menu no terminal, execute `java -cp out notas.SistemaNotas --terminal`.
+O programa usa caixas de diálogo. Para responder às mesmas perguntas pelo terminal, execute `java SistemaNotas.java --terminal`.
 
-Como salvar a turma
--------------------
+Como os dados são guardados
+--------------------------
 
-Clique em **Salvar turma**, escolha o nome do arquivo e crie uma senha. O programa guarda os dados em um arquivo local com a extensão `.notas`. Para continuar depois, use **Abrir turma**. Guarde a senha, pois não há recuperação.
+O vetor `nomes` guarda os nomes na ordem de chamada. Cada linha da matriz `notas` guarda as três notas de um aluno. O programa pede um novo valor quando uma nota está fora do intervalo ou tem mais de duas casas decimais.
 
-Testes
-------
+A opção **Salvar turma** cria um arquivo local `.notas` protegido com senha. Uma senha nova deve ter entre 15 e 128 caracteres. A chave é derivada com PBKDF2 e o arquivo é cifrado com AES-GCM. Guarde a senha para poder reabrir a turma.
 
-Depois de compilar o programa, rode os comandos abaixo. Os testes usam dados fictícios e arquivos temporários.
-
-```bash
-javac -encoding UTF-8 -cp out -d out teste/notas/TesteNotas.java
-java -Djava.awt.headless=true -cp out notas.TesteNotas
-```
+Para continuar um lançamento, digite **A** na primeira pergunta e selecione o arquivo. No terminal, a senha é solicitada de forma oculta em uma sessão interativa.

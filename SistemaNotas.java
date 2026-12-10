@@ -1,16 +1,24 @@
-import java.awt.GraphicsEnvironment;
+import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.security.*;
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import javax.crypto.*;
 import javax.crypto.spec.*;
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
 
 public class SistemaNotas {
     static final int LIMITE = 10_000;
@@ -20,9 +28,19 @@ public class SistemaNotas {
     static int total = 0;
     static int previstos;
     static boolean usarJanela, alterado;
+    static JFrame janela;
 
     public static void main(String[] args) throws IOException {
+        if (Arrays.asList(args).contains("--ajuda")) {
+            System.out.println("java SistemaNotas.java              Abrir a janela do professor");
+            System.out.println("java SistemaNotas.java --terminal   Usar o menu de texto");
+            return;
+        }
         usarJanela = !GraphicsEnvironment.isHeadless() && !Arrays.asList(args).contains("--terminal");
+        if (usarJanela) {
+            SwingUtilities.invokeLater(() -> new TelaProfessor().abrirJanela());
+            return;
+        }
         try {
             if (iniciarTurma()) menu();
         } catch (EOFException e) {
@@ -34,6 +52,18 @@ public class SistemaNotas {
 
     static double calcularMedia(double nota1, double nota2, double nota3) {
         return (nota1 + nota2 + nota3) / 3.0;
+    }
+
+    static void registrarAluno(int posicao, String nome, double[] tresNotas) {
+        if (posicao == total) {
+            total++;
+            previstos = Math.max(previstos, total);
+        } else if (nome.equals(nomes[posicao]) && Arrays.equals(tresNotas, notas[posicao])) {
+            return;
+        }
+        nomes[posicao] = nome;
+        notas[posicao] = tresNotas;
+        alterado = true;
     }
 
     static void completarCadastro(int ate) throws IOException {
@@ -54,10 +84,7 @@ public class SistemaNotas {
             String anterior = novo ? "" : formatar(notas[posicao][i]);
             tresNotas[i] = lerNota("Nota " + (i + 1) + " de " + nome, anterior);
         }
-        nomes[posicao] = nome;
-        notas[posicao] = tresNotas;
-        if (novo) total++;
-        alterado = true;
+        registrarAluno(posicao, nome, tresNotas);
         mostrar(boletim(posicao));
     }
 
@@ -150,14 +177,22 @@ public class SistemaNotas {
         return String.format(BR, "%.2f", nota);
     }
 
+    static double converterNota(String entrada) {
+        String texto = entrada.strip().replace(',', '.');
+        if (texto.matches("[0-9]{1,2}(\\.[0-9]{1,2})?")) {
+            double nota = Double.parseDouble(texto);
+            if (nota >= 0 && nota <= 10) return nota;
+        }
+        throw new IllegalArgumentException("Digite uma nota entre 0 e 10 com até duas casas decimais.");
+    }
+
     static double lerNota(String pergunta, String anterior) throws IOException {
         while (true) {
-            String texto = pedir(pergunta, anterior).replace(',', '.');
-            if (texto.matches("[0-9]{1,2}(\\.[0-9]{1,2})?")) {
-                double nota = Double.parseDouble(texto);
-                if (nota >= 0 && nota <= 10) return nota;
+            try {
+                return converterNota(pedir(pergunta, anterior));
+            } catch (IllegalArgumentException e) {
+                mostrar(e.getMessage());
             }
-            mostrar("Digite uma nota entre 0 e 10 com até duas casas decimais.");
         }
     }
 
@@ -183,7 +218,8 @@ public class SistemaNotas {
         while (true) {
             String resposta;
             if (usarJanela) {
-                resposta = JOptionPane.showInputDialog(null, pergunta, padrao);
+                resposta = (String) JOptionPane.showInputDialog(janela, pergunta, "Sistema de notas",
+                        JOptionPane.PLAIN_MESSAGE, null, null, padrao);
                 if (resposta == null) throw new CancellationException();
             } else {
                 System.out.print(pergunta + (padrao.isEmpty() ? "" : " [" + padrao + "]") + "\n> ");
@@ -213,13 +249,8 @@ public class SistemaNotas {
     static void mostrar(String texto) {
         if (!usarJanela) {
             System.out.println(texto);
-        } else if (texto.contains("\n")) {
-            JTextArea area = new JTextArea(texto, Math.min(total + 1, 15), 54);
-            area.setEditable(false);
-            area.setCaretPosition(0);
-            JOptionPane.showMessageDialog(null, new JScrollPane(area), "Boletim", JOptionPane.PLAIN_MESSAGE);
         } else {
-            JOptionPane.showMessageDialog(null, texto, "Sistema de notas", JOptionPane.PLAIN_MESSAGE);
+            JOptionPane.showMessageDialog(janela, texto, "Sistema de notas", JOptionPane.PLAIN_MESSAGE);
         }
     }
 
@@ -254,7 +285,7 @@ public class SistemaNotas {
             byte[] arquivo = ByteBuffer.allocate(cab.length + cifrado.length).put(cab).put(cifrado).array();
             gravar(destino, arquivo, novo);
             registrarArquivo(destino, sal, chave, arquivo);
-            mostrar("Turma salva.");
+            if (!usarJanela) mostrar("Turma salva.\nArquivo: " + destino);
         } finally {
             if (novo) Arrays.fill(chave, (byte) 0);
         }
@@ -273,7 +304,7 @@ public class SistemaNotas {
             try { carregarAlunos(claro); }
             finally { Arrays.fill(claro, (byte) 0); }
             registrarArquivo(caminho, sal, chave, arquivo);
-            listar("");
+            if (!usarJanela) listar("");
         } finally { Arrays.fill(chave, (byte) 0); }
     }
 
@@ -329,11 +360,14 @@ public class SistemaNotas {
     static char[] pedirSenha(String titulo) throws IOException {
         if (usarJanela) {
             JPasswordField campo = new JPasswordField(24);
-            if (JOptionPane.showConfirmDialog(null, campo, titulo, JOptionPane.OK_CANCEL_OPTION,
-                    JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) throw new CancellationException();
-            char[] senha = campo.getPassword();
-            campo.setText("");
-            return senha;
+            campo.getAccessibleContext().setAccessibleName(titulo);
+            try {
+                if (JOptionPane.showConfirmDialog(janela, campo, titulo, JOptionPane.OK_CANCEL_OPTION,
+                        JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) throw new CancellationException();
+                return campo.getPassword();
+            } finally {
+                campo.setText("");
+            }
         }
         Console console = System.console();
         if (console == null) throw new IOException("Abra em uma janela ou em um terminal interativo para digitar a senha.");
@@ -345,9 +379,10 @@ public class SistemaNotas {
     static byte[] pedirChave(byte[] sal, boolean nova) throws IOException, GeneralSecurityException {
         char[] senha = pedirSenha(nova ? "Crie uma senha de 15 a 128 caracteres" : "Senha da turma");
         try {
-            if (senha.length > 128) throw new IllegalArgumentException("A senha pode ter até 128 caracteres.");
+            int tamanho = Character.codePointCount(senha, 0, senha.length);
+            if (tamanho > 128) throw new IllegalArgumentException("A senha pode ter até 128 caracteres.");
             if (nova) {
-                if (Character.codePointCount(senha, 0, senha.length) < 15
+                if (tamanho < 15
                         || java.nio.CharBuffer.wrap(senha).chars().allMatch(Character::isWhitespace))
                     throw new IllegalArgumentException("Use uma senha de 15 a 128 caracteres.");
                 char[] repetida = pedirSenha("Repita a senha");
@@ -365,7 +400,11 @@ public class SistemaNotas {
         String nome;
         if (usarJanela) {
             JFileChooser seletor = new JFileChooser();
-            int escolha = salvar ? seletor.showSaveDialog(null) : seletor.showOpenDialog(null);
+            seletor.setFileFilter(new FileNameExtensionFilter("Turmas (*.notas)", "notas"));
+            seletor.setDialogTitle(salvar ? "Salvar turma" : "Abrir turma");
+            if (arquivoAtual != null) seletor.setCurrentDirectory(arquivoAtual.getParent().toFile());
+            if (salvar && arquivoAtual == null) seletor.setSelectedFile(new File("Turma.notas"));
+            int escolha = salvar ? seletor.showSaveDialog(janela) : seletor.showOpenDialog(janela);
             if (escolha != JFileChooser.APPROVE_OPTION) throw new CancellationException();
             nome = seletor.getSelectedFile().toString();
         } else {
@@ -389,7 +428,8 @@ public class SistemaNotas {
         Path caminhoTrava = destino.resolveSibling(destino.getFileName() + ".lock");
         try (FileChannel canal = FileChannel.open(caminhoTrava, StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-            canal.lock();
+            if (canal.tryLock() == null)
+                throw new IOException("Outra janela está salvando esta turma. Aguarde e tente de novo.");
             if (novo && Files.exists(destino, LinkOption.NOFOLLOW_LINKS)) throw new FileAlreadyExistsException("");
             Path temporario = Files.createTempFile(destino.getParent(), ".notas-", ".tmp");
             try {
@@ -412,5 +452,281 @@ public class SistemaNotas {
         if (e instanceof FileSystemException || e instanceof InvalidPathException) return "Confira a pasta e a permissão de acesso ao arquivo.";
         if (e instanceof GeneralSecurityException) return "Não foi possível proteger ou abrir a turma.";
         return e.getMessage();
+    }
+
+    static class ModeloBoletim extends AbstractTableModel {
+        private static final long serialVersionUID = 1L;
+        final String[] colunas = {"Nº", "Nome", "Nota 1", "Nota 2", "Nota 3", "Média"};
+        final ArrayList<Integer> posicoes = new ArrayList<>();
+
+        void filtrar(String termo) {
+            String busca = paraBusca(termo.strip());
+            posicoes.clear();
+            for (int i = 0; i < total; i++) {
+                if (busca.isEmpty() || paraBusca(nomes[i]).contains(busca)) posicoes.add(i);
+            }
+            fireTableDataChanged();
+        }
+
+        @Override public int getRowCount() { return posicoes.size(); }
+        @Override public int getColumnCount() { return colunas.length; }
+        @Override public String getColumnName(int coluna) { return colunas[coluna]; }
+
+        @Override public Object getValueAt(int linha, int coluna) {
+            int posicao = posicoes.get(linha);
+            double[] n = notas[posicao];
+            return switch (coluna) {
+                case 0 -> posicao + 1;
+                case 1 -> nomes[posicao];
+                case 5 -> formatar(calcularMedia(n[0], n[1], n[2]));
+                default -> formatar(n[coluna - 2]);
+            };
+        }
+    }
+
+    static class FichaAluno {
+        final int posicao;
+        final JPanel painel = new JPanel(new BorderLayout(0, 12));
+        final JPanel campos = new JPanel(new GridLayout(0, 2, 8, 8));
+        final JLabel aviso = new JLabel("Notas de 0 a 10, com até duas casas decimais.");
+        final JTextField nome;
+        final JTextField[] camposNotas = new JTextField[3];
+        JTextField foco;
+
+        FichaAluno(int posicao) {
+            this.posicao = posicao;
+            boolean novo = posicao == total;
+            nome = campo("Nome do aluno", novo ? "" : nomes[posicao]);
+            for (int i = 0; i < 3; i++) {
+                String valor = novo ? "" : formatar(notas[posicao][i]);
+                camposNotas[i] = campo("Nota " + (i + 1), valor);
+            }
+            foco = nome;
+            painel.add(campos, BorderLayout.CENTER);
+            painel.add(aviso, BorderLayout.SOUTH);
+        }
+
+        JTextField campo(String rotulo, String valor) {
+            JTextField campo = new JTextField(valor, 20);
+            JLabel label = new JLabel(rotulo);
+            label.setLabelFor(campo);
+            campo.getAccessibleContext().setAccessibleName(rotulo);
+            campos.add(label);
+            campos.add(campo);
+            return campo;
+        }
+
+        boolean confirmar() {
+            String nomeAluno = normalizarNome(nome.getText());
+            double[] tresNotas = new double[3];
+            try {
+                foco = nome;
+                if (!nomeValido(nomeAluno)) throw new IllegalArgumentException("Informe um nome de até 120 caracteres, começando por letra.");
+                for (int i = 0; i < 3; i++) {
+                    foco = camposNotas[i];
+                    tresNotas[i] = converterNota(foco.getText());
+                }
+                registrarAluno(posicao, nomeAluno, tresNotas);
+                return true;
+            } catch (IllegalArgumentException e) {
+                String rotulo = foco.getAccessibleContext().getAccessibleName();
+                aviso.setText(rotulo + " — " + e.getMessage());
+                aviso.setForeground(new Color(145, 47, 39));
+                return false;
+            }
+        }
+    }
+
+    static class TelaProfessor {
+        final JPanel painel = new JPanel(new BorderLayout(10, 12));
+        final ModeloBoletim modelo = new ModeloBoletim();
+        final JTable tabela = new JTable(modelo);
+        final JTextField busca = new JTextField(20);
+        final JLabel contagem = new JLabel();
+        final JLabel estado = new JLabel();
+        final JButton cadastrar = botao("Cadastrar aluno", this::cadastrar);
+        final JButton editar = botao("Editar aluno", this::editar);
+        final JButton salvarTurma = botao("Salvar turma", () -> salvar(false));
+        final JButton salvarCopia = botao("Salvar cópia", () -> salvar(true));
+
+        interface Operacao { void executar() throws IOException, GeneralSecurityException; }
+
+        TelaProfessor() {
+            painel.setBorder(BorderFactory.createEmptyBorder(16, 20, 14, 20));
+            JLabel titulo = new JLabel("Boletim da turma");
+            titulo.setFont(titulo.getFont().deriveFont(Font.BOLD, 24f));
+            titulo.setForeground(new Color(23, 67, 84));
+            JPanel arquivos = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
+            arquivos.add(botao("Nova turma", this::novaTurma));
+            arquivos.add(botao("Abrir turma", this::abrirTurma));
+            arquivos.add(salvarTurma);
+            arquivos.add(salvarCopia);
+            JPanel topo = new JPanel(new BorderLayout(0, 10));
+            topo.add(titulo, BorderLayout.NORTH);
+            topo.add(arquivos, BorderLayout.CENTER);
+            painel.add(topo, BorderLayout.NORTH);
+
+            JLabel rotulo = new JLabel("Buscar por nome");
+            rotulo.setLabelFor(busca);
+            JPanel pesquisa = new JPanel(new BorderLayout(8, 0));
+            pesquisa.add(rotulo, BorderLayout.WEST);
+            pesquisa.add(busca, BorderLayout.CENTER);
+            pesquisa.add(contagem, BorderLayout.EAST);
+            JPanel boletim = new JPanel(new BorderLayout(0, 8));
+            boletim.add(pesquisa, BorderLayout.NORTH);
+            tabela.getAccessibleContext().setAccessibleName("Tabela de alunos");
+            tabela.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            tabela.setRowHeight(27);
+            tabela.setFillsViewportHeight(true);
+            tabela.getTableHeader().setReorderingAllowed(false);
+            int[] larguras = {42, 260, 70, 70, 70, 76};
+            DefaultTableCellRenderer centralizado = new DefaultTableCellRenderer();
+            centralizado.setHorizontalAlignment(SwingConstants.CENTER);
+            for (int i = 0; i < larguras.length; i++) {
+                var coluna = tabela.getColumnModel().getColumn(i);
+                coluna.setPreferredWidth(larguras[i]);
+                if (i != 1) coluna.setCellRenderer(centralizado);
+            }
+            boletim.add(new JScrollPane(tabela), BorderLayout.CENTER);
+            painel.add(boletim, BorderLayout.CENTER);
+
+            JPanel acoes = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
+            acoes.add(cadastrar);
+            acoes.add(editar);
+            acoes.add(botao("Sair", this::sair));
+            JPanel rodape = new JPanel(new BorderLayout(0, 8));
+            rodape.add(acoes, BorderLayout.NORTH);
+            rodape.add(estado, BorderLayout.SOUTH);
+            painel.add(rodape, BorderLayout.SOUTH);
+            tabela.getSelectionModel().addListSelectionListener(e -> editar.setEnabled(tabela.getSelectedRow() >= 0));
+            busca.getDocument().addDocumentListener(new DocumentListener() {
+                public void insertUpdate(DocumentEvent e) { atualizar(); }
+                public void removeUpdate(DocumentEvent e) { atualizar(); }
+                public void changedUpdate(DocumentEvent e) { atualizar(); }
+            });
+            atualizar();
+        }
+
+        void abrirJanela() {
+            UIManager.put("OptionPane.okButtonText", "OK");
+            UIManager.put("OptionPane.cancelButtonText", "Cancelar");
+            UIManager.put("FileChooser.openButtonText", "Abrir");
+            UIManager.put("FileChooser.saveButtonText", "Salvar");
+            UIManager.put("FileChooser.cancelButtonText", "Cancelar");
+            janela = new JFrame("Sistema de notas");
+            janela.setContentPane(painel);
+            janela.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+            janela.addWindowListener(new WindowAdapter() {
+                @Override public void windowClosing(WindowEvent e) { executar(TelaProfessor.this::sair); }
+            });
+            janela.setMinimumSize(new Dimension(570, 325));
+            janela.setSize(760, 460);
+            janela.setLocationRelativeTo(null);
+            janela.setVisible(true);
+        }
+
+        JButton botao(String texto, Operacao acao) {
+            JButton b = new JButton(texto);
+            b.addActionListener(e -> executar(acao));
+            return b;
+        }
+
+        void executar(Operacao acao) {
+            try {
+                acao.executar();
+            } catch (CancellationException e) {
+                return;
+            } catch (IllegalArgumentException | IOException | GeneralSecurityException e) {
+                mostrar(mensagemErro(e));
+            } finally {
+                atualizar();
+            }
+        }
+
+        void atualizar() {
+            int linha = tabela.getSelectedRow();
+            int posicao = linha < 0 ? -1 : modelo.posicoes.get(linha);
+            modelo.filtrar(busca.getText());
+            int novaLinha = modelo.posicoes.indexOf(posicao);
+            if (novaLinha >= 0) tabela.setRowSelectionInterval(novaLinha, novaLinha);
+            contagem.setText(busca.getText().isBlank() ? total + " de " + previstos + " cadastrados"
+                    : modelo.getRowCount() + " de " + total + " na busca");
+            cadastrar.setEnabled(previstos > 0 && total < LIMITE);
+            editar.setEnabled(tabela.getSelectedRow() >= 0);
+            salvarTurma.setEnabled(total > 0);
+            salvarCopia.setEnabled(total > 0);
+            String arquivo = arquivoAtual == null ? "Turma sem arquivo" : arquivoAtual.getFileName().toString();
+            String situacao = alterado ? "Alterações por salvar" : (arquivoAtual == null ? "Cadastro em andamento" : "Turma salva");
+            estado.setText(previstos == 0 ? "Clique em Nova turma ou em Abrir turma." : situacao + "  ·  " + arquivo);
+            estado.setToolTipText(arquivoAtual == null ? null : arquivoAtual.toString());
+        }
+
+        void novaTurma() throws IOException, GeneralSecurityException {
+            int quantidade = lerInteiro("Quantos alunos deseja cadastrar?", LIMITE);
+            if (!podeFecharTurma()) return;
+            if (chaveAtual != null) Arrays.fill(chaveAtual, (byte) 0);
+            arquivoAtual = null;
+            chaveAtual = salAtual = ultimaGravacao = null;
+            nomes = new String[LIMITE];
+            notas = new double[LIMITE][];
+            total = 0;
+            previstos = quantidade;
+            alterado = false;
+            tabela.clearSelection();
+            busca.setText("");
+            atualizar();
+            cadastrar();
+        }
+
+        void abrirTurma() throws IOException, GeneralSecurityException {
+            if (!podeFecharTurma()) return;
+            abrir();
+            tabela.clearSelection();
+            busca.setText("");
+        }
+
+        void cadastrar() {
+            int meta = Math.max(previstos, total + 1);
+            while (total < meta && total < LIMITE) {
+                if (!ficha(total)) return;
+                busca.setText("");
+                atualizar();
+                tabela.setRowSelectionInterval(total - 1, total - 1);
+                tabela.scrollRectToVisible(tabela.getCellRect(total - 1, 0, true));
+            }
+        }
+
+        void editar() {
+            int linha = tabela.getSelectedRow();
+            if (linha >= 0) ficha(modelo.posicoes.get(linha));
+        }
+
+        boolean ficha(int posicao) {
+            FichaAluno ficha = new FichaAluno(posicao);
+            String acao = posicao == total ? "Cadastrar" : "Aplicar correção";
+            String titulo = (posicao == total ? "Cadastrar aluno" : "Editar aluno") + " nº " + (posicao + 1);
+            do {
+                SwingUtilities.invokeLater(() -> { ficha.foco.requestFocusInWindow(); ficha.foco.selectAll(); });
+                int escolha = JOptionPane.showOptionDialog(janela, ficha.painel, titulo, JOptionPane.DEFAULT_OPTION,
+                        JOptionPane.PLAIN_MESSAGE, null, new String[]{acao, "Cancelar"}, acao);
+                if (escolha != 0) return false;
+            } while (!ficha.confirmar());
+            return true;
+        }
+
+        boolean podeFecharTurma() throws IOException, GeneralSecurityException {
+            if (!alterado) return true;
+            String[] opcoes = {"Salvar e continuar", "Descartar alterações", "Voltar à turma"};
+            int escolha = JOptionPane.showOptionDialog(janela, "Há alterações por salvar.", "Sistema de notas",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opcoes, opcoes[2]);
+            if (escolha == 0) salvar(false);
+            return escolha == 0 || escolha == 1;
+        }
+
+        void sair() throws IOException, GeneralSecurityException {
+            if (!podeFecharTurma()) return;
+            if (chaveAtual != null) Arrays.fill(chaveAtual, (byte) 0);
+            janela.dispose();
+        }
     }
 }

@@ -3,6 +3,7 @@
 .notas-*.tmp
 *.class
 *.jar
+!/SistemaNotas.jar
 *.zip
 out/
 bin/
